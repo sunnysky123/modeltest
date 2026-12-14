@@ -20,7 +20,7 @@ const PORT = Number(process.env.PORT || 8787)
 
 /**
  * 线上开关由 ESA 环境变量下发;本地用同名环境变量模拟。
- * 默认全部关闭(与线上一致,只允许 HTTPS / 443);
+ * 默认与线上一致:仅 HTTPS / 443、禁止内网、不限制域名白名单;
  * `MODELTEST_ALLOW_PRIVATE=1 npm run dev` 只在本进程内打开
  * 「内网地址 / 任意端口 / HTTP」,用于连本机 http:// mock 上游。
  */
@@ -28,6 +28,8 @@ const ENV = {
   ALLOW_PRIVATE_HOSTS: process.env.ALLOW_PRIVATE_HOSTS ?? '',
   ALLOW_ANY_PORT: process.env.ALLOW_ANY_PORT ?? '',
   ALLOW_HTTP: process.env.ALLOW_HTTP ?? '',
+  ALLOWED_HOSTS: process.env.ALLOWED_HOSTS ?? '',
+  ALLOWED_PORTS: process.env.ALLOWED_PORTS ?? '',
 }
 if (process.env.MODELTEST_ALLOW_PRIVATE === '1') {
   ENV.ALLOW_PRIVATE_HOSTS = 'true'

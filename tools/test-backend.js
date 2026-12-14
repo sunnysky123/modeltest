@@ -237,7 +237,57 @@ await check('ALLOW_PRIVATE_HOSTS 环境变量可放开内网限制', async () =>
   }
 })
 
-await check('错误 content-type / 方法 / 路由', async () => {
+await check('ALLOWED_PORTS / ALLOWED_HOSTS 环境变量生效', async () => {
+  const call = (env, body) => api.fetch(new Request('http://localhost/api/models', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }), {}, env)
+  const body = key => ({ key: 'sk-test', protocol: 'responses', ...key })
+  const messageOf = async res => (await res.clone().json()).message ?? ''
+
+  // 默认端口白名单:HTTPS 只允许 443
+  const defaultPort = await call({}, body({ url: 'https://api.example.com:8443/v1' }))
+  assert.equal(defaultPort.status, 400)
+  assert.match(await messageOf(defaultPort), /ALLOWED_PORTS/)
+
+  // ALLOWED_PORTS 追加 8443 后放行(随后才会因网络失败)
+  const customPort = await call({ ALLOWED_PORTS: 'https:443, https:8443' }, body({ url: 'https://api.example.com:8443/v1' }))
+  assert.doesNotMatch(await messageOf(customPort), /ALLOWED_PORTS/)
+
+  // 纯端口写法同时适用于 http/https
+  const sharedPort = await call({ ALLOWED_PORTS: '443,8443' }, body({ url: 'https://api.example.com:8443/v1' }))
+  assert.doesNotMatch(await messageOf(sharedPort), /ALLOWED_PORTS/)
+
+  // 不相关协议不会被误放行
+  const wrongScheme = await call({ ALLOWED_PORTS: 'http:8080' }, body({ url: 'https://api.example.com:8443/v1' }))
+  assert.equal(wrongScheme.status, 400)
+  assert.match(await messageOf(wrongScheme), /ALLOWED_PORTS/)
+
+  // 默认 ALLOWED_HOSTS 为空 = 不限域名
+  const anyHost = await call({}, body({ url: 'https://any-host.example.net/v1' }))
+  assert.doesNotMatch(await messageOf(anyHost), /ALLOWED_HOSTS/)
+
+  // ALLOWED_HOSTS 为精确域名时,其它域名被拒
+  const listed = await call({ ALLOWED_HOSTS: 'api.example.com' }, body({ url: 'https://api.example.com/v1' }))
+  assert.doesNotMatch(await messageOf(listed), /ALLOWED_HOSTS/)
+  const notListed = await call({ ALLOWED_HOSTS: 'api.example.com' }, body({ url: 'https://other.example.com/v1' }))
+  assert.equal(notListed.status, 400)
+  assert.match(await messageOf(notListed), /ALLOWED_HOSTS/)
+
+  // `*.example.com` 匹配子域但不匹配裸域
+  const wildcardSub = await call({ ALLOWED_HOSTS: '*.example.com' }, body({ url: 'https://api.example.com/v1' }))
+  assert.doesNotMatch(await messageOf(wildcardSub), /ALLOWED_HOSTS/)
+  const wildcardBare = await call({ ALLOWED_HOSTS: '*.example.com' }, body({ url: 'https://example.com/v1' }))
+  assert.equal(wildcardBare.status, 400)
+  assert.match(await messageOf(wildcardBare), /ALLOWED_HOSTS/)
+
+  // 大小写与多余空白不影响匹配
+  const messy = await call({ ALLOWED_HOSTS: ' API.Example.COM , *.Example.Org ' }, body({ url: 'https://api.example.com/v1' }))
+  assert.doesNotMatch(await messageOf(messy), /ALLOWED_HOSTS/)
+})
+
+  await check('错误 content-type / 方法 / 路由', async () => {
   assert.equal((await fetch(origin + '/api/models', { method: 'POST', body: '{}' })).status, 415)
   assert.equal((await post('/api/nope', {})).status, 404)
   assert.equal((await fetch(origin + '/api/models')).status, 405)

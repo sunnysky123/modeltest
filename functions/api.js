@@ -25,14 +25,17 @@ const TIMEOUT_CHAT = 100000
 const LIMIT_UPSTREAM_TEXT = 4 * 1024 * 1024
 const PROTOCOLS = ['responses', 'messages', 'chat/completions']
 
-/** 非空时只放行这些域名(例如自建中转),留空表示允许任意公网主机 */
-const ALLOWED_HOSTS = []
+/** 默认域名白名单:空表示允许任意公网主机;可用 ALLOWED_HOSTS 环境变量覆盖 */
+const DEFAULT_ALLOWED_HOSTS = []
+
+/** 默认端口白名单:HTTPS 走 443,HTTP 走 80(HTTP 还需 ALLOW_HTTP);可用 ALLOWED_PORTS 覆盖 */
+const DEFAULT_ALLOWED_PORTS = 'https:443,http:80'
 
 /** 内网/保留域名后缀 */
 const BLOCKED_SUFFIXES = ['localhost', 'local', 'internal', 'intranet', 'lan', 'home', 'corp', 'arpa', 'test', 'invalid', 'onion']
 
-/** 端口白名单:HTTPS 走 443;HTTP(默认禁用)走 80 */
-const ALLOWED_PORTS = { 'http:': ['', '80'], 'https:': ['', '443'] }
+/** 协议默认端口:用于把空 port 归一化成实际端口 */
+const DEFAULT_PORTS = { 'http:': '80', 'https:': '443' }
 const TIMEOUT = Symbol('timeout')
 
 /** 视为“开启”的环境变量取值 */
@@ -49,6 +52,48 @@ function envFlag(env, name) {
   return TRUTHY.includes(value.trim().toLowerCase())
 }
 
+/** 读取列表型环境变量:逗号或空白分隔;未设置/空值回退到默认值 */
+function envList(env, name, fallback = []) {
+  const value = env?.[name]
+  if (typeof value !== 'string' || !value.trim()) return fallback
+  return value.split(/[,\s]+/).map(item => item.trim().toLowerCase()).filter(Boolean)
+}
+
+/**
+ * 解析端口白名单:逗号分隔,每项为「协议:端口」或纯端口(同时适用于 http/https)。
+ * 默认 https:443,http:80;非法条目会被忽略,若最终一个都没解析出来则该协议不放开任何端口。
+ */
+function parseAllowedPorts(env) {
+  const entries = envList(env, 'ALLOWED_PORTS', DEFAULT_ALLOWED_PORTS.split(','))
+  const allowed = { 'http:': new Set(), 'https:': new Set() }
+  for (const entry of entries) {
+    const scoped = /^(https?):(\d{1,5})$/.exec(entry)
+    if (scoped) {
+      allowed[scoped[1] + ':'].add(String(Number(scoped[2])))
+      continue
+    }
+    if (/^\d{1,5}$/.test(entry)) {
+      const port = String(Number(entry))
+      allowed['http:'].add(port)
+      allowed['https:'].add(port)
+    }
+  }
+  return allowed
+}
+
+/** 域名白名单匹配:支持精确域名与 `*.example.com` 通配子域(不含裸域) */
+function isAllowedHost(host, allowedHosts) {
+  if (!allowedHosts.length) return true
+  const name = host.toLowerCase()
+  return allowedHosts.some(pattern => {
+    if (pattern.startsWith('*.')) {
+      const suffix = pattern.slice(1) // 形如 ".example.com"
+      return name.endsWith(suffix) && name.length > suffix.length
+    }
+    return name === pattern
+  })
+}
+
 /** 每次请求解析一次开关,避免跨请求共享可变状态 */
 function readOptions(env) {
   return {
@@ -58,6 +103,10 @@ function readOptions(env) {
     allowAnyPort: envFlag(env, 'ALLOW_ANY_PORT'),
     // 默认只允许 HTTPS(443);本机 mock 上游是 http:// 时用环境变量临时打开
     allowHttp: envFlag(env, 'ALLOW_HTTP'),
+    // 域名白名单:空表示不限
+    allowedHosts: envList(env, 'ALLOWED_HOSTS', DEFAULT_ALLOWED_HOSTS),
+    // 端口白名单:按协议分组
+    allowedPorts: parseAllowedPorts(env),
   }
 }
 
@@ -200,9 +249,18 @@ function resolveEndpoint(raw, options) {
       throw httpError(400, '默认仅允许 HTTPS 地址（HTTP 需用 ALLOW_HTTP 环境变量显式开启）')
     }
   if (url.username || url.password) throw httpError(400, '地址中不能包含用户名或密码')
-  if (!options.allowAnyPort && !ALLOWED_PORTS[url.protocol].includes(url.port ?? '')) {
-    throw httpError(400, '地址只能使用 80 / 443 标准端口')
-  }
+    if (!options.allowAnyPort) {
+      // 空 port 归一化成协议默认端口,这样 `https://a` 与 `https://a:443` 等价
+      const port = url.port || DEFAULT_PORTS[url.protocol]
+      const allowed = options.allowedPorts[url.protocol]
+      if (!allowed.has(port)) {
+        const label = url.protocol === 'http:' ? 'HTTP' : 'HTTPS'
+        const reason = allowed.size
+          ? `${label} 仅允许 ${[...allowed].join(' / ')} 端口`
+          : `${label} 未开放任何端口`
+        throw httpError(400, `${reason}（可用 ALLOWED_PORTS 调整）`)
+    }
+    }
     if (!options.allowPrivateHosts && isBlockedHost(url.hostname)) {
       throw httpError(400, '不允许访问内网、回环或保留地址')
     }
@@ -210,8 +268,8 @@ function resolveEndpoint(raw, options) {
     if (!options.allowPrivateHosts && isIpLiteral(url.hostname)) {
     throw httpError(400, '边缘函数不支持用 IP 地址访问，请填写域名')
   }
-  if (ALLOWED_HOSTS.length && !ALLOWED_HOSTS.includes(url.hostname.toLowerCase())) {
-    throw httpError(400, '该地址不在允许的域名列表中')
+    if (!isAllowedHost(url.hostname, options.allowedHosts)) {
+      throw httpError(400, '该地址不在允许的域名列表中（可用 ALLOWED_HOSTS 调整）')
   }
 
   const base = url.pathname.replace(/\/+$/, '')

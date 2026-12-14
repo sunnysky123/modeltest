@@ -72,23 +72,12 @@ OpenAI 兼容接口的**模型查询与对话**工具，部署在阿里云 **ESA
 原 Node.js 版本是仅监听 `127.0.0.1` 的个人工具，放到公网后必须防滥用，边缘函数内置了以下限制：
 
 - **默认仅允许 HTTPS（443 端口）**；`http://` 地址一律拒绝，需用环境变量 `ALLOW_HTTP` 显式开启（本机 mock 上游是 `http://`）。禁止用户名密码，HTTPS 只能走 443、HTTP（若开启）只能走 80。
+- 端口白名单与域名白名单都可用环境变量覆盖（`ALLOWED_PORTS` / `ALLOWED_HOSTS`），缺省见下表。
 - 禁止**回环、私网、链路本地、保留地址**与内网域名（`localhost`、`.local`、`.internal` 等），并识别 `127.1`、`2130706433`、`0x7f000001` 等 IPv4 变形写法 —— 防止被当作 SSRF 跳板。
 - 上游请求 `redirect: "manual"`，不跟随 3xx，避免被重定向进内网。
 - 只允许请求 `/models`、`/responses`、`/messages`、`/chat/completions` 端点。
 - 请求体上限 16 KB（查询）/ 1 MB（对话）；上游响应上限 4 MB；超时 28 s / 100 s。
 - 上游错误信息中会把密钥替换为 `[已隐藏]`。
-
-可调项：
-
-| 配置 | 位置 | 作用 |
-| --- | --- | --- |
-| `ALLOWED_HOSTS` | `functions/api.js` 常量 | 非空时只放行这些域名，适合只允许自建中转 |
-| `ALLOWED_PORTS` | `functions/api.js` 常量 | 端口白名单（`https` 仅 443，`http` 仅 80） |
-| `ALLOW_HTTP` | **环境变量** | 设为 `1` / `true` / `yes` / `on` 才允许 `http://`（默认关闭，仅本机联调或私有化内网） |
-| `ALLOW_PRIVATE_HOSTS` | **环境变量** | 设为 `1` / `true` / `yes` / `on` 可放开内网与 IP 直连限制（仅私有化部署或本机联调） |
-| `ALLOW_ANY_PORT` | **环境变量** | 设为 `1` / `true` / `yes` / `on` 可放开端口白名单（仅本地连 mock 上游等场景） |
-
-三个开关都按**白名单取值**解析：只有 `1` / `true` / `yes` / `on`（不区分大小写）算开启，未设置、空串、`0` / `false` / `no` / `off` 或任意其它值一律按**关闭**处理，因此缺省始终是最严格的公网策略。
 
 ## 环境变量与函数签名（重要）
 
@@ -98,7 +87,7 @@ ESA 边缘函数的入口签名与 Cloudflare Workers **不同，读写环境变
 // ✅ 阿里云 ESA
 export default {
   async fetch(request, ctx, env) {
-    const allow = env.ALLOW_PRIVATE_HOSTS // 环境变量在第三个参数
+    const hosts = env.ALLOWED_HOSTS // 环境变量在第三个参数
   },
 }
 
@@ -111,21 +100,25 @@ export default {
 - ESA: `fetch(request, ctx, env)`
 - Cloudflare: `fetch(request, env, ctx)`
 
-本项目的开关在 `functions/api.js` 里由 `readOptions(env)` 每个请求解析一次，通过 `envFlag()` 归一化，避免跨请求共享可变状态；`ctx` 暂未使用。
+本项目的配置在 `functions/api.js` 里由 `readOptions(env)` 每个请求解析一次，避免跨请求共享可变状态；布尔开关用 `envFlag()`、列表用 `envList()` / `parseAllowedPorts()` 归一化，`ctx` 暂未使用。所有可配置项见下一节。
 
 ### 在 ESA 控制台配置
 
-函数和 Pages → 选择项目 → **设置 / 环境变量**（构建与运行时环境变量），新增：
+函数和 Pages → 选择项目 → **设置 / 环境变量**（构建与运行时环境变量），新增下面任意项；不配置即使用默认值：
 
-| 变量名 | 值 | 说明 |
+| 变量名 | 默认值 / 示例 | 说明 |
 | --- | --- | --- |
-| `ALLOW_HTTP` | `1` | 仅在需要允许 `http://` 上游时设置；公网部署保持关闭（默认只允许 HTTPS） |
-| `ALLOW_PRIVATE_HOSTS` | `1` | 仅在需要访问内网/本机模型服务时设置；公网部署请留空或删除 |
-| `ALLOW_ANY_PORT` | `1` | 仅在需要访问非 443 端口时设置；公网部署请留空或删除 |
+| `ALLOWED_HOSTS` | 空（不限域名）<br>例：`api.jina.ai,*.openai.com` | 逗号（或空白）分隔的域名白名单，支持精确域名与 `*.example.com` 通配子域（通配不含裸域） |
+| `ALLOWED_PORTS` | `https:443,http:80` | 逗号分隔的端口白名单，格式 `协议:端口` 或纯端口（同时适用于 http/https）；非法条目会被忽略 |
+| `ALLOW_HTTP` | 关闭<br>例：`1` | 设为 `1` / `true` / `yes` / `on` 才允许 `http://`（默认仅 HTTPS） |
+| `ALLOW_PRIVATE_HOSTS` | 关闭<br>例：`1` | 设为 `1` / `true` / `yes` / `on` 可放开内网、回环地址与 IP 直连限制 |
+| `ALLOW_ANY_PORT` | 关闭<br>例：`1` | 设为 `1` / `true` / `yes` / `on` 可完全跳过端口白名单 |
+
+布尔开关都按**白名单取值**解析：只有 `1` / `true` / `yes` / `on`（不区分大小写）算开启，未设置、空串、`0` / `false` / `no` / `off` 或任意其它值一律按**关闭**处理；`ALLOWED_HOSTS` / `ALLOWED_PORTS` 未设置或为空串时回退到默认值，因此缺省始终是最严格的公网策略。
 
 修改环境变量后需要重新部署（`esa-cli commit && esa-cli deploy`，或在控制台重新构建）才会生效。
 
-> 默认（不配置任何环境变量）时**仅允许 HTTPS / 443**、禁止回环/私网地址、禁止 IP 直连，这与公网部署的推荐状态一致。开放 `ALLOW_PRIVATE_HOSTS` 会让公网用户能借边缘节点访问内网资源，开放 `ALLOW_HTTP` 会让密钥经明文 HTTP 传输，都存在安全风险，务必只在私有化、可信场景下开启。
+> 默认（不配置任何环境变量）时**仅允许 HTTPS / 443**、禁止回环/私网地址、禁止 IP 直连、不限域名，这与公网部署的推荐状态一致。开放 `ALLOW_PRIVATE_HOSTS` 会让公网用户能借边缘节点访问内网资源，开放 `ALLOW_HTTP` 会让密钥经明文 HTTP 传输，都存在安全风险，务必只在私有化、可信场景下开启。
 
 ## 本地开发
 
@@ -139,7 +132,8 @@ npm test        # 前端解析逻辑 + 边缘函数(自动起 mock 上游,无需
 
 想在本机连本机的模型服务联调时，用 `MODELTEST_ALLOW_PRIVATE=1 npm run dev` 启动：
 dev-server 会在调用 `api.fetch(request, ctx, env)` 时把 `ALLOW_PRIVATE_HOSTS` / `ALLOW_ANY_PORT` / `ALLOW_HTTP` 注入到 `env`，
-等价于在 ESA 控制台配置这三个变量，源码里不再有任何“临时改 true”的硬编码开关。
+等价于在 ESA 控制台配置这些变量，源码里不再有任何“临时改 true”的硬编码开关。
+其余同名环境变量（`ALLOWED_HOSTS`、`ALLOWED_PORTS` 等）也会原样透传给边缘函数，便于本地验证白名单。
 
 `npm run mock` 会启动一个 OpenAI 兼容的模拟上游（端口 9911，密钥需包含 `sk-test`），
 填 `http://127.0.0.1:9911` 即可完整走通查询、选择模型、流式对话（需要 `ALLOW_HTTP`，`MODELTEST_ALLOW_PRIVATE=1` 已包含）。该文件仅用于测试，不参与部署。
