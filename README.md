@@ -106,13 +106,13 @@ export default {
 
 函数和 Pages → 选择项目 → **设置 / 环境变量**（构建与运行时环境变量），新增下面任意项；不配置即使用默认值：
 
-| 变量名 | 默认值 / 示例 | 说明 |
-| --- | --- | --- |
-| `ALLOWED_HOSTS` | 空（不限域名）<br>例：`api.jina.ai,*.openai.com` | 逗号（或空白）分隔的域名白名单，支持精确域名与 `*.example.com` 通配子域（通配不含裸域） |
-| `ALLOWED_PORTS` | `https:443,http:80` | 逗号分隔的端口白名单，格式 `协议:端口` 或纯端口（同时适用于 http/https）；非法条目会被忽略 |
-| `ALLOW_HTTP` | 关闭<br>例：`1` | 设为 `1` / `true` / `yes` / `on` 才允许 `http://`（默认仅 HTTPS） |
-| `ALLOW_PRIVATE_HOSTS` | 关闭<br>例：`1` | 设为 `1` / `true` / `yes` / `on` 可放开内网、回环地址与 IP 直连限制 |
-| `ALLOW_ANY_PORT` | 关闭<br>例：`1` | 设为 `1` / `true` / `yes` / `on` 可完全跳过端口白名单 |
+| 变量名 | 默认值 | 示例 | 说明 |
+| --- | --- | --- | --- |
+| `ALLOWED_HOSTS` | 空（不限域名） | `api.jina.ai,*.openai.com` | 逗号（或空白）分隔的域名白名单，支持精确域名与 `*.example.com` 通配子域（通配不含裸域） |
+| `ALLOWED_PORTS` | `https:443,http:80` | `https:443,https:8443` | 逗号分隔的端口白名单，格式 `协议:端口` 或纯端口（同时适用于 http/https）；非法条目会被忽略 |
+| `ALLOW_HTTP` | 关闭 | `1` | 设为 `1` / `true` / `yes` / `on` 才允许 `http://`（默认仅 HTTPS） |
+| `ALLOW_PRIVATE_HOSTS` | 关闭 | `1` | 设为 `1` / `true` / `yes` / `on` 可放开内网、回环地址与 IP 直连限制 |
+| `ALLOW_ANY_PORT` | 关闭 | `1` | 设为 `1` / `true` / `yes` / `on` 可完全跳过端口白名单 |
 
 布尔开关都按**白名单取值**解析：只有 `1` / `true` / `yes` / `on`（不区分大小写）算开启，未设置、空串、`0` / `false` / `no` / `off` 或任意其它值一律按**关闭**处理；`ALLOWED_HOSTS` / `ALLOWED_PORTS` 未设置或为空串时回退到默认值，因此缺省始终是最严格的公网策略。
 
