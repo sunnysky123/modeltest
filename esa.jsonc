@@ -1,0 +1,9 @@
+{
+  "name": "modeltest",
+  "entry": "./functions/api.js",
+  "installCommand": "",
+  "buildCommand": "",
+  "assets": {
+    "directory": "./public"
+  }
+}

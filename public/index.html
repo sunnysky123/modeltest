@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#060913" />
+    <meta name="description" content="查询 OpenAI 兼容接口的可用模型，并直接与模型对话" />
+    <title>模型查询与对话</title>
+    <script>
+      /* 首屏防闪烁:在渲染前确定主题( localStorage 记录 > 系统偏好 > 默认暗色) */
+      (function () {
+        try {
+          var t = localStorage.getItem('modeltest-theme')
+          if (t !== 'light' && t !== 'dark') {
+            t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+          }
+          document.documentElement.dataset.theme = t
+        } catch (e) { /* ignore */ }
+      })()
+    </script>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div class="page">
+      <header class="hero">
+        <div class="brand">
+          <span class="brand-mark">M</span>
+          <div class="brand-text">
+            <h1>模型查询与对话</h1>
+            <p>填写 OpenAI 兼容接口地址与密钥，即可列出模型并与它对话</p>
+          </div>
+        </div>
+        <button class="icon-btn" id="theme" title="切换亮色 / 暗色模式" aria-label="切换亮色 / 暗色模式">
+          <svg class="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4.2" />
+            <path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7" />
+          </svg>
+          <svg class="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20.5 14.2A8.6 8.6 0 0 1 9.8 3.5a8.6 8.6 0 1 0 10.7 10.7z" />
+          </svg>
+        </button>
+      </header>
+
+      <main>
+        <section class="card">
+          <form id="query" autocomplete="off">
+            <label class="field">
+              <span>API 地址</span>
+              <input id="base" name="api-endpoint" type="url" placeholder="https://api.example.com/v1" required autocomplete="url" spellcheck="false" />
+            </label>
+            <label class="field">
+              <span>API Key</span>
+              <input id="key" name="api-key" type="password" placeholder="请输入密钥" required autocomplete="new-password" />
+            </label>
+            <button class="btn-primary" id="submit">获取模型列表</button>
+          </form>
+          <p class="hint">自动补全 /v1/models。密钥只经边缘函数转发到你填写的地址，不做任何存储。</p>
+        </section>
+
+        <section class="card">
+          <div class="bar">
+            <h2>可用模型 <small id="count"></small></h2>
+            <input id="filter" type="search" placeholder="搜索模型 ID" aria-label="搜索模型 ID" hidden />
+          </div>
+          <p id="message" class="message" role="status">填写地址和密钥后即可查询。</p>
+          <div class="bar picker" id="picker" hidden>
+            <select id="chosen" aria-label="可用模型"></select>
+            <button class="btn-ghost" id="copy" disabled>复制 ID</button>
+          </div>
+          <div class="specs" aria-live="polite">
+            <div class="spec"><span>上下文大小</span><strong id="context-size">接口未提供</strong></div>
+            <div class="spec"><span>最大输出大小</span><strong id="output-size">接口未提供</strong></div>
+            <div class="spec"><span>图片输入</span><strong id="vision-support">接口未提供</strong></div>
+          </div>
+          <details id="raw" hidden>
+            <summary>查看原始 JSON</summary>
+            <pre id="json"></pre>
+          </details>
+        </section>
+
+        <section class="card" id="chat">
+          <div class="bar">
+            <h2>对话 <small id="current">请先获取模型列表</small></h2>
+            <button class="btn-ghost" id="clear" disabled>清空对话</button>
+          </div>
+          <div class="bar chat-options">
+            <label class="field">
+              <span>API 端点</span>
+              <select id="protocol">
+                          <option value="chat/completions">Chat · /v1/chat/completions</option>
+                <option value="responses">Responses · /v1/responses</option>
+                <option value="messages">Messages · /v1/messages</option>
+              </select>
+            </label>
+            <label class="toggle">
+                        <span class="toggle-text">流式输出</span>
+              <input id="stream" type="checkbox" role="switch" checked />
+              <span class="track" aria-hidden="true"></span>
+            </label>
+          </div>
+          <div id="thread" class="thread" role="log" aria-live="polite"></div>
+          <form id="compose">
+            <textarea id="draft" rows="2" aria-label="消息" placeholder="输入消息，Enter 发送，Shift + Enter 换行" required disabled></textarea>
+            <button class="btn-primary" id="send" disabled>发送</button>
+          </form>
+          <p id="notice" class="notice" role="status"></p>
+        </section>
+      </main>
+
+      <footer class="foot">
+        <p>密钥仅用于本次请求的转发，边缘函数不记录、不落盘</p>
+      </footer>
+    </div>
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>

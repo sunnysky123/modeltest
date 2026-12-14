@@ -1,0 +1,15 @@
+{
+  "name": "modeltest",
+  "version": "1.0.0",
+  "description": "OpenAI 兼容接口的模型查询与对话工具，前端纯静态、后端为 ESA 边缘函数",
+  "private": true,
+  "type": "module",
+  "scripts": {
+      "dev": "node tools/dev-server.js",
+      "mock": "node tools/mock-upstream.js",
+      "test": "node tools/test-client.js && node tools/test-backend.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
