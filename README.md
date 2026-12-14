@@ -71,7 +71,7 @@ OpenAI 兼容接口的**模型查询与对话**工具，部署在阿里云 **ESA
 
 原 Node.js 版本是仅监听 `127.0.0.1` 的个人工具，放到公网后必须防滥用，边缘函数内置了以下限制：
 
-- 仅允许 `http` / `https`，禁止用户名密码，仅允许 **80 / 443** 端口。
+- **默认仅允许 HTTPS（443 端口）**；`http://` 地址一律拒绝，需用环境变量 `ALLOW_HTTP` 显式开启（本机 mock 上游是 `http://`）。禁止用户名密码，HTTPS 只能走 443、HTTP（若开启）只能走 80。
 - 禁止**回环、私网、链路本地、保留地址**与内网域名（`localhost`、`.local`、`.internal` 等），并识别 `127.1`、`2130706433`、`0x7f000001` 等 IPv4 变形写法 —— 防止被当作 SSRF 跳板。
 - 上游请求 `redirect: "manual"`，不跟随 3xx，避免被重定向进内网。
 - 只允许请求 `/models`、`/responses`、`/messages`、`/chat/completions` 端点。
@@ -83,11 +83,12 @@ OpenAI 兼容接口的**模型查询与对话**工具，部署在阿里云 **ESA
 | 配置 | 位置 | 作用 |
 | --- | --- | --- |
 | `ALLOWED_HOSTS` | `functions/api.js` 常量 | 非空时只放行这些域名，适合只允许自建中转 |
-| `ALLOWED_PORTS` | `functions/api.js` 常量 | 端口白名单（默认仅 80 / 443） |
+| `ALLOWED_PORTS` | `functions/api.js` 常量 | 端口白名单（`https` 仅 443，`http` 仅 80） |
+| `ALLOW_HTTP` | **环境变量** | 设为 `1` / `true` / `yes` / `on` 才允许 `http://`（默认关闭，仅本机联调或私有化内网） |
 | `ALLOW_PRIVATE_HOSTS` | **环境变量** | 设为 `1` / `true` / `yes` / `on` 可放开内网与 IP 直连限制（仅私有化部署或本机联调） |
 | `ALLOW_ANY_PORT` | **环境变量** | 设为 `1` / `true` / `yes` / `on` 可放开端口白名单（仅本地连 mock 上游等场景） |
 
-两个开关都按**白名单取值**解析：只有 `1` / `true` / `yes` / `on`（不区分大小写）算开启，未设置、空串、`0` / `false` / `no` / `off` 或任意其它值一律按**关闭**处理，因此缺省始终是最严格的公网策略。
+三个开关都按**白名单取值**解析：只有 `1` / `true` / `yes` / `on`（不区分大小写）算开启，未设置、空串、`0` / `false` / `no` / `off` 或任意其它值一律按**关闭**处理，因此缺省始终是最严格的公网策略。
 
 ## 环境变量与函数签名（重要）
 
@@ -118,12 +119,13 @@ export default {
 
 | 变量名 | 值 | 说明 |
 | --- | --- | --- |
+| `ALLOW_HTTP` | `1` | 仅在需要允许 `http://` 上游时设置；公网部署保持关闭（默认只允许 HTTPS） |
 | `ALLOW_PRIVATE_HOSTS` | `1` | 仅在需要访问内网/本机模型服务时设置；公网部署请留空或删除 |
-| `ALLOW_ANY_PORT` | `1` | 仅在需要访问非 80/443 端口时设置；公网部署请留空或删除 |
+| `ALLOW_ANY_PORT` | `1` | 仅在需要访问非 443 端口时设置；公网部署请留空或删除 |
 
 修改环境变量后需要重新部署（`esa-cli commit && esa-cli deploy`，或在控制台重新构建）才会生效。
 
-> 默认（不配置任何环境变量）时禁止回环/私网地址、禁止 IP 直连、仅允许 80/443，这与公网部署的推荐状态一致。开放 `ALLOW_PRIVATE_HOSTS` 会让公网用户能借边缘节点访问内网资源，存在 SSRF 风险，务必只在私有化、可信场景下开启。
+> 默认（不配置任何环境变量）时**仅允许 HTTPS / 443**、禁止回环/私网地址、禁止 IP 直连，这与公网部署的推荐状态一致。开放 `ALLOW_PRIVATE_HOSTS` 会让公网用户能借边缘节点访问内网资源，开放 `ALLOW_HTTP` 会让密钥经明文 HTTP 传输，都存在安全风险，务必只在私有化、可信场景下开启。
 
 ## 本地开发
 
@@ -136,11 +138,11 @@ npm test        # 前端解析逻辑 + 边缘函数(自动起 mock 上游,无需
 静态资源优先命中，未命中的 `/api/*` 交给 `functions/api.js`（SSE 直接透传），因此本地行为与线上一致，且同样不需要安装依赖。
 
 想在本机连本机的模型服务联调时，用 `MODELTEST_ALLOW_PRIVATE=1 npm run dev` 启动：
-dev-server 会在调用 `api.fetch(request, ctx, env)` 时把 `ALLOW_PRIVATE_HOSTS` / `ALLOW_ANY_PORT` 注入到 `env`，
-等价于在 ESA 控制台配置这两个变量，源码里不再有任何“临时改 true”的硬编码开关。
+dev-server 会在调用 `api.fetch(request, ctx, env)` 时把 `ALLOW_PRIVATE_HOSTS` / `ALLOW_ANY_PORT` / `ALLOW_HTTP` 注入到 `env`，
+等价于在 ESA 控制台配置这三个变量，源码里不再有任何“临时改 true”的硬编码开关。
 
 `npm run mock` 会启动一个 OpenAI 兼容的模拟上游（端口 9911，密钥需包含 `sk-test`），
-填 `http://127.0.0.1:9911` 即可完整走通查询、选择模型、流式对话。该文件仅用于测试，不参与部署。
+填 `http://127.0.0.1:9911` 即可完整走通查询、选择模型、流式对话（需要 `ALLOW_HTTP`，`MODELTEST_ALLOW_PRIVATE=1` 已包含）。该文件仅用于测试，不参与部署。
 
 ## 部署到 ESA
 
@@ -180,7 +182,7 @@ esa-cli deploy
 
 ## 使用说明
 
-1. 填写 API 地址（如 `https://api.example.com/v1`，会自动补全 `/v1/models`）与密钥，点击「获取模型列表」。
+1. 填写 API 地址（如 `https://api.example.com/v1`，会自动补全 `/v1/models`；默认仅接受 HTTPS）与密钥，点击「获取模型列表」。
 2. 从下拉框选择模型，可按 ID 搜索；卡片会显示上下文大小、最大输出与是否支持图片输入（上游未提供时显示"接口未提供"）。
 3. 选择对话端点与是否流式输出，输入消息后回车发送；`Shift + Enter` 换行。
 4. 对话过程中可随时「清空对话」，失败时会回滚本轮消息并把内容放回输入框。

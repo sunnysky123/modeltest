@@ -16,7 +16,7 @@ await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve))
 const BASE = `http://127.0.0.1:${upstream.address().port}/v1`
 
 const ENV_GUARDED = {}
-const ENV_LOCAL = { ALLOW_PRIVATE_HOSTS: '1', ALLOW_ANY_PORT: 'true' }
+const ENV_LOCAL = { ALLOW_PRIVATE_HOSTS: '1', ALLOW_ANY_PORT: 'true', ALLOW_HTTP: 'true' }
 
 /* 把边缘函数挂到一个本地服务上,/guarded/* 用默认(受限)环境变量 */
 const proxy = http.createServer(async (req, res) => {
@@ -160,51 +160,82 @@ await check('线上版本拒绝非法地址', async () => {
     'https://api.example.com:8443', 'http://api.example.com:8080',
   ]
   for (const url of cases) {
-      const res = await post(useGuarded('/api/models'), { url, key: 'sk-test', protocol: 'responses' })
+    const res = await post(useGuarded('/api/models'), { url, key: 'sk-test', protocol: 'responses' })
     assert.equal(res.status, 400, `${url} -> ${res.status}`)
   }
 })
 
+await check('默认仅允许 HTTPS(HTTP 地址被拒)', async () => {
+  const body = { key: 'sk-test', protocol: 'responses' }
+  for (const url of [
+    'http://api.example.com/v1',
+    'http://api.example.com:80/v1',
+    'http://8.8.8.8/v1',
+  ]) {
+    const res = await post(useGuarded('/api/models'), { ...body, url })
+    assert.equal(res.status, 400, url)
+    assert.match((await res.json()).message, /HTTPS/, url)
+  }
+  // HTTPS 通过协议校验(随后才会因网络原因失败)
+  const https = await post(useGuarded('/api/models'), { ...body, url: 'https://api.invalid-domain-for-test.example/v1' })
+  assert.doesNotMatch((await https.clone().json()).message ?? '', /HTTPS/)
+})
+
+await check('ALLOW_HTTP 环境变量可放开 HTTP', async () => {
+  const body = { url: 'http://api.example.com/v1', key: 'sk-test', protocol: 'responses' }
+  const guarded = await post(useGuarded('/api/models'), body)
+  assert.equal(guarded.status, 400)
+  assert.match((await guarded.json()).message, /HTTPS/)
+
+  const relaxed = await api.fetch(new Request('http://localhost/api/models', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }), {}, { ALLOW_HTTP: 'true' })
+  // 校验通过后才可能因网络失败,不应再是「仅允许 HTTPS」
+  assert.doesNotMatch((await relaxed.json()).message ?? '', /HTTPS/)
+})
+
 await check('线上版本拒绝 IP 直连(ESA fetch 限制)', async () => {
-  for (const url of ['http://8.8.8.8/v1', 'https://[2400:3200::1]/v1']) {
-      const res = await post(useGuarded('/api/models'), { url, key: 'sk-test', protocol: 'responses' })
+  for (const url of ['https://[2400:3200::1]/v1']) {
+    const res = await post(useGuarded('/api/models'), { url, key: 'sk-test', protocol: 'responses' })
     assert.equal(res.status, 400, url)
     assert.match((await res.json()).message, /IP/)
   }
 })
 
 await check('线上版本放行公网域名(校验通过后连接失败)', async () => {
-    const res = await post(useGuarded('/api/models'), { url: 'https://api.invalid-domain-for-test.example/v1', key: 'sk-test', protocol: 'responses' })
+  const res = await post(useGuarded('/api/models'), { url: 'https://api.invalid-domain-for-test.example/v1', key: 'sk-test', protocol: 'responses' })
   assert.notEqual(res.status, 400, await res.clone().text())
 })
 
-  await check('ALLOW_PRIVATE_HOSTS 环境变量可放开内网限制', async () => {
-    const body = { url: BASE, key: 'sk-test', protocol: 'chat/completions', model: 'mock-chat', messages: [{ role: 'user', content: 'hi' }], stream: false }
-    const guarded = await post(useGuarded('/api/chat'), body)
-    assert.equal(guarded.status, 400, '默认(env 为空)应拒绝内网地址')
+await check('ALLOW_PRIVATE_HOSTS 环境变量可放开内网限制', async () => {
+  const body = { url: BASE, key: 'sk-test', protocol: 'chat/completions', model: 'mock-chat', messages: [{ role: 'user', content: 'hi' }], stream: false }
+  const guarded = await post(useGuarded('/api/chat'), body)
+  assert.equal(guarded.status, 400, '默认(env 为空)应拒绝内网地址')
 
-    const relaxed = await post('/api/chat', body)
-    assert.equal(relaxed.status, 200, await relaxed.clone().text())
+  const relaxed = await post('/api/chat', body)
+  assert.equal(relaxed.status, 200, await relaxed.clone().text())
 
-    // 只有 ALLOW_PRIVATE_HOSTS 而不给 ALLOW_ANY_PORT:端口仍受限
-    const portOnly = await api.fetch(new Request('http://localhost/api/chat', {
+  // 只有 ALLOW_PRIVATE_HOSTS + ALLOW_HTTP 而不给 ALLOW_ANY_PORT:端口仍受限
+  const portOnly = await api.fetch(new Request('http://localhost/api/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }), {}, { ALLOW_PRIVATE_HOSTS: 'true', ALLOW_HTTP: 'true' })
+  assert.equal(portOnly.status, 400)
+  assert.match((await portOnly.json()).message, /端口/)
+
+  // 非白名单取值一律视为关闭
+  for (const value of ['0', 'false', 'no', 'off', '', 'maybe']) {
+    const res = await api.fetch(new Request('http://localhost/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
-    }), {}, { ALLOW_PRIVATE_HOSTS: 'true' })
-    assert.equal(portOnly.status, 400)
-    assert.match((await portOnly.json()).message, /端口/)
-
-    // 非白名单取值一律视为关闭
-    for (const value of ['0', 'false', 'no', 'off', '', 'maybe']) {
-      const res = await api.fetch(new Request('http://localhost/api/chat', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      }), {}, { ALLOW_PRIVATE_HOSTS: value, ALLOW_ANY_PORT: value })
-      assert.equal(res.status, 400, `ALLOW_PRIVATE_HOSTS=${JSON.stringify(value)} 不应放开`)
-    }
-  })
+    }), {}, { ALLOW_PRIVATE_HOSTS: value, ALLOW_ANY_PORT: value, ALLOW_HTTP: value })
+    assert.equal(res.status, 400, `ALLOW_PRIVATE_HOSTS=${JSON.stringify(value)} 不应放开`)
+  }
+})
 
 await check('错误 content-type / 方法 / 路由', async () => {
   assert.equal((await fetch(origin + '/api/models', { method: 'POST', body: '{}' })).status, 415)

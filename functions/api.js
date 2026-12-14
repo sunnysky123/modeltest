@@ -31,6 +31,7 @@ const ALLOWED_HOSTS = []
 /** 内网/保留域名后缀 */
 const BLOCKED_SUFFIXES = ['localhost', 'local', 'internal', 'intranet', 'lan', 'home', 'corp', 'arpa', 'test', 'invalid', 'onion']
 
+/** 端口白名单:HTTPS 走 443;HTTP(默认禁用)走 80 */
 const ALLOWED_PORTS = { 'http:': ['', '80'], 'https:': ['', '443'] }
 const TIMEOUT = Symbol('timeout')
 
@@ -55,6 +56,8 @@ function readOptions(env) {
     allowPrivateHosts: envFlag(env, 'ALLOW_PRIVATE_HOSTS'),
     // 仅本地联调 mock 上游(非 80/443 端口)时用环境变量临时打开
     allowAnyPort: envFlag(env, 'ALLOW_ANY_PORT'),
+    // 默认只允许 HTTPS(443);本机 mock 上游是 http:// 时用环境变量临时打开
+    allowHttp: envFlag(env, 'ALLOW_HTTP'),
   }
 }
 
@@ -192,6 +195,10 @@ function resolveEndpoint(raw, options) {
     throw httpError(400, 'API 地址格式错误')
   }
   if (!['http:', 'https:'].includes(url.protocol)) throw httpError(400, '仅支持 HTTP 或 HTTPS 地址')
+    // 默认仅允许 HTTPS;本机 mock 上游是 http:// 时用 ALLOW_HTTP 环境变量临时放开
+    if (url.protocol === 'http:' && !options.allowHttp) {
+      throw httpError(400, '默认仅允许 HTTPS 地址（HTTP 需用 ALLOW_HTTP 环境变量显式开启）')
+    }
   if (url.username || url.password) throw httpError(400, '地址中不能包含用户名或密码')
   if (!options.allowAnyPort && !ALLOWED_PORTS[url.protocol].includes(url.port ?? '')) {
     throw httpError(400, '地址只能使用 80 / 443 标准端口')
