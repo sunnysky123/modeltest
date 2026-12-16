@@ -10,6 +10,17 @@ export const MODELS = {
   data: [
     { id: 'mock-chat', context_length: 128000, max_output_tokens: 4096, capabilities: { vision: true } },
     { id: 'mock-vision', context_window: 32000, max_completion_tokens: 2048, input_modalities: ['text', 'image'] },
+    {
+      id: 'gateway-vision',
+      context_length: 1000000,
+      max_tokens: 384000,
+      supports_image_in: true,
+      capabilities: null,
+      gateway: {
+        modalities: { input: ['text', 'image'], output: ['text'] },
+        limits: { context_window_tokens: 1000000, max_output_tokens: 384000 },
+      },
+    },
     { id: 'bad-entry', context_length: 'unknown' },
     { id: '' },
   ],

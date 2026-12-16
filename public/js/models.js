@@ -14,15 +14,28 @@ function formatTokens(values) {
   return value === undefined ? MISSING : `${formatter.format(value)} tokens`
 }
 
+const VISION_FLAGS = [
+  'vision', 'supports_vision', 'supportsVision',
+  'image_input', 'supports_image_input', 'supports_image_in', 'supports_image',
+]
+
 function formatVision(model) {
   if (!model) return MISSING
-  const flag = ['vision', 'supports_vision', 'supportsVision', 'image_input', 'supports_image_input']
-    .map(key => model[key])
-    .concat(model.capabilities?.vision)
+  const flag = VISION_FLAGS.map(key => model[key])
+    .concat(model.capabilities?.vision, model.gateway?.capabilities?.vision)
     .find(value => typeof value === 'boolean')
   if (typeof flag === 'boolean') return flag ? '支持图片输入' : '不支持图片输入'
 
-  const modalities = model.input_modalities ?? model.architecture?.input_modalities ?? model.modalities
+  const modalities = [
+    model.input_modalities,
+    model.architecture?.input_modalities,
+    model.modalities,
+    model.modalities?.input,
+    model.gateway?.modalities?.input,
+    model.gateway?.modalities,
+    model.capabilities?.modalities?.input,
+    model.capabilities?.modalities,
+  ].find(value => Array.isArray(value) && value.length)
   if (!Array.isArray(modalities)) return MISSING
   const image = modalities.some(value => typeof value === 'string' && value.toLowerCase() === 'image')
   return image ? '支持图片输入' : '不支持图片输入'

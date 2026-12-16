@@ -62,7 +62,7 @@ async function check(name, fn) {
 await check('models 转发并透传上游 JSON', async () => {
   const res = await post('/api/models', { url: BASE, key: 'sk-test', protocol: 'responses' })
   assert.equal(res.status, 200)
-  assert.equal((await res.json()).data.length, 4)
+  assert.equal((await res.json()).data.length, 5)
 })
 
 await check('models 自动补全 /v1', async () => {

@@ -121,6 +121,21 @@ await check('模型字段归一与图片识别', async () => {
   assert.equal(describe(bad).context, '接口未提供')
 })
 
+await check('网关字段识别图片能力', async () => {
+  const [flag, modalities] = normalizeModels({
+    data: [
+      { id: 'flag', capabilities: null, supports_image_in: true },
+      {
+        id: 'modalities',
+        capabilities: null,
+        gateway: { modalities: { input: ['text', 'image'], output: ['text'] } },
+      },
+    ],
+  })
+  assert.equal(describe(flag).vision, '支持图片输入')
+  assert.equal(describe(modalities).vision, '支持图片输入')
+})
+
 await check('模型数组缺失或全部无效时报错', async () => {
   assert.throws(() => normalizeModels({}), /data/)
   assert.throws(() => normalizeModels({ data: [{ id: '' }] }), /模型 ID/)
